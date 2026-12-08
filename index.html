@@ -405,6 +405,22 @@ this is a planning and control tool, not a design or a professional cost certifi
 <!-- ============ RISK ============ -->
 <div class="page" id="p_risk">
   <h2>Risk register</h2>
+  <h3>📥 Risks from Google Chat</h3>
+  <div class="note" style="display:flex;flex-wrap:wrap;align-items:center;gap:10px">
+    <div style="flex:1;min-width:240px;font-size:12px">Reads the site's
+      <a href="https://chat.google.com/room/AAQAdEiPJJU" target="_blank" rel="noopener"><b>Google Chat room</b></a>
+      and picks out messages that read like a risk — delays, labour or material shortages, rain, cracks and leaks,
+      safety incidents, payment hold-ups, permits / NOCs, power or water cuts, extra costs, or anything flagged as an
+      issue or urgent. Each comes with a suggested category, likelihood, impact and mitigation.
+      Review it: <b>Add to register</b> or <b>Dismiss</b>.
+      <div id="crMsg" class="small" style="margin-top:4px"></div></div>
+    <button id="crSyncBtn" class="primary">🔍 Check risks from Google Chat</button>
+  </div>
+  <div class="tools"><label class="small">Show <select id="crFilter">
+    <option value="new">New — to review</option><option value="added">Added to register</option>
+    <option value="dismissed">Dismissed</option><option value="">All</option></select></label></div>
+  <div id="crList" style="margin-bottom:16px"></div>
+  <h3>Register</h3>
   <div class="tools"><button id="addRisk">Add risk</button></div>
   <table id="riskTable"></table>
 </div>
@@ -774,10 +790,10 @@ function renderAdminLock(){
    interception block below), and a MutationObserver re-applies it to anything rendered after
    (modals, re-drawn tables) without touching every individual render function. */
 const VIEWONLY_KEEP=new Set(["boqFind","grpBy","tFilter","tStat","inlineChk","mapIn","photoIn","fileIn","camIn",
-  "pUpArea","cmpArea","bulkArea","bulkKind","gFilterPhase","gFilterOwner","gFilterStatus","tSrc","cqFilter"]);
+  "pUpArea","cmpArea","bulkArea","bulkKind","gFilterPhase","gFilterOwner","gFilterStatus","tSrc","cqFilter","crFilter"]);
 const VIEWONLY_LOCK_BTNS=new Set(["mapUpload","addZone","delZone","addRow","newArea","resetBoq","addRate",
   "addAct","saveSched","addAppr","addRisk","addTaskTop","dlAdd","mSave","kSave",
-  "vAdd","qSave","qFilePick","dlESave","dlEDel","qESave","qEDel"]);
+  "vAdd","qSave","qFilePick","crSave","dlESave","dlEDel","qESave","qEDel"]);
 function lockEditableInputs(){
   const admin=isAdmin();
   document.querySelectorAll("input,select,textarea").forEach(el=>{
@@ -2302,7 +2318,116 @@ function drawRisks(){
   b("[data-rl]",(r,t)=>r.like=t.value); b("[data-ri]",(r,t)=>r.imp=t.value);
   b("[data-ro]",(r,t)=>r.owner=t.value); b("[data-rs]",(r,t)=>r.status=t.value);
   document.querySelectorAll("[data-rd]").forEach(x=>{x.onclick=()=>{
-    S.risks=S.risks.filter(y=>y.id!==x.dataset.rd); save(); redraw();};});
+    const gone=S.risks.find(y=>y.id===x.dataset.rd);
+    S.risks=S.risks.filter(y=>y.id!==x.dataset.rd); save(); redraw();
+    if(gone&&gone.fromChat){   // its chat message goes back to "to review" instead of being lost
+      const cr=crAll().find(c=>c.id===gone.fromChat); if(cr) crSetStatus(cr,"new",null).catch(()=>{});
+    }};});
+  drawChatRisks();
+}
+/* ---------- Risks from Google Chat ----------
+   The backend reads the site Chat room and keeps messages that read like a risk in
+   S.chatRisks (one record per chat message, never duplicated), each with a suggested
+   category / likelihood / impact / mitigation / owner. This is the review inbox:
+   "Add to register" turns one into a normal risk, "Dismiss" hides it. */
+let CR_BUSY=false, CR_AT=0, CR_MSG="";
+const crAll=()=>Array.isArray(S.chatRisks)?S.chatRisks:[];
+function drawChatRisks(){
+  const box=$("#crList"); if(!box) return;
+  const all=crAll().slice().sort((a,b)=>String(b.time||"").localeCompare(String(a.time||"")));
+  const f=$("#crFilter")?$("#crFilter").value:"new";
+  const list=f?all.filter(r=>(r.status||"new")===f):all;
+  const nNew=all.filter(r=>(r.status||"new")==="new").length;
+  if($("#crMsg")) $("#crMsg").innerHTML=CR_MSG||(all.length?'<b>'+nNew+' new to review</b> · '+all.length+' risks found in Chat in total'
+    :'No risks checked from Chat yet — click the button.');
+  const rank=x=>({High:3,Medium:2,Low:1})[x]||0;
+  box.innerHTML=list.length?list.map(r=>{
+    const st=r.status||"new", sc=rank(r.like)*rank(r.imp), pill=sc>=9?"r":(sc>=4?"a":"g");
+    const linked=st==="added"&&r.riskId&&S.risks.find(x=>x.id===r.riskId);
+    return '<div style="border:1px solid #dfe3e8;border-radius:8px;padding:10px 12px;margin-bottom:8px;background:'+(st==="new"?"#FFFDF5":"#F6F6F6")+'">'
+      +'<div class="small" style="color:#57606a">'+(r.time?esc(new Date(r.time).toLocaleString("en-GB",{day:"numeric",month:"short",year:"2-digit",hour:"2-digit",minute:"2-digit"})):"")
+      +(r.sender?' · 💬 '+esc(r.sender):'')
+      +' · <b style="color:#0C013D">'+esc(r.cat||"General")+'</b>'
+      +' · likelihood '+esc(r.like||"")+' · impact '+esc(r.imp||"")+' <span class="pill '+pill+'">'+sc+'</span></div>'
+      +'<div style="font-size:12.5px;color:#0C013D;margin-top:4px;white-space:pre-wrap">'+esc((r.text||"").length>400?r.text.slice(0,400)+" …":(r.text||""))+'</div>'
+      +'<div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">'
+      +(st==="new"?'<button class="sm primary" data-cradd="'+attr(r.id)+'">➕ Add to register</button><button class="sm" data-crdis="'+attr(r.id)+'">Dismiss</button>'
+        :st==="added"?'<span class="pill g">✓ In the register'+(linked?' — '+esc(linked.desc.slice(0,50)):'')+'</span>'
+        :'<span class="pill">Dismissed</span> <button class="sm" data-crnew="'+attr(r.id)+'">Restore</button>')
+      +'</div></div>';
+  }).join(""):'<div class="small">'+(f==="new"?"Nothing new to review.":"Nothing here.")+'</div>';
+  const byId=id=>crAll().find(x=>x.id===id);
+  document.querySelectorAll("[data-cradd]").forEach(b=>{b.onclick=()=>openChatRiskAdd(byId(b.dataset.cradd));});
+  document.querySelectorAll("[data-crdis]").forEach(b=>{b.onclick=()=>crSetStatus(byId(b.dataset.crdis),"dismissed").catch(e=>toast(e.message,true));});
+  document.querySelectorAll("[data-crnew]").forEach(b=>{b.onclick=()=>crSetStatus(byId(b.dataset.crnew),"new").catch(e=>toast(e.message,true));});
+}
+async function crSetStatus(r,status,riskId){
+  if(!r) return;
+  if(!isAdmin()) throw new Error("View only — click 🔒 above and enter the admin key to edit.");
+  const res=await fetch(API_BASE+"/api/chat-risks/status",{method:"PATCH",
+    headers:Object.assign({"Content-Type":"application/json"},adminHeaders()),body:JSON.stringify({id:r.id,status,riskId})});
+  if(res.status===401) throw new Error("Admin key rejected — click 🔒 to re-enter it");
+  if(!res.ok){ const d=await res.json().catch(()=>({})); throw new Error(d.error||("HTTP "+res.status)); }
+  r.status=status; if(riskId!==undefined) r.riskId=riskId;
+  try{ localStorage.setItem(LSK,JSON.stringify(S)); }catch(e){}
+  drawChatRisks();
+}
+function openChatRiskAdd(r){
+  if(!r) return;
+  if(!isAdmin()){ toast("View only — click 🔒 above and enter the admin key to edit.",true); return; }
+  const lvl=(id,v)=>'<select id="'+id+'" style="width:100%">'+["Low","Medium","High"].map(x=>'<option'+(v===x?" selected":"")+'>'+x+'</option>').join("")+'</select>';
+  openModal('<div style="font-family:'+BRAND.fontTitle+';font-size:19px;color:#0C013D;text-transform:uppercase">Add chat risk to register</div>'
+    +'<div class="small" style="margin:4px 0 10px">'+esc(r.sender||"")+(r.time?' · '+esc(new Date(r.time).toLocaleDateString("en-GB")):'')+'</div>'
+    +'<div class="small" style="background:#F6F6F6;border-radius:6px;padding:8px;margin-bottom:10px;white-space:pre-wrap;max-height:120px;overflow:auto">'+esc(r.text||"")+'</div>'
+    +fRow("Risk",'<input id="crDesc" style="width:100%" value="'+attr(r.desc||"")+'">')
+    +'<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:9px">'
+    +fRow("Category",'<input id="crCat" style="width:100%" value="'+attr(r.cat||"")+'">')
+    +fRow("Likelihood",lvl("crLike",r.like||"Medium"))
+    +fRow("Impact",lvl("crImp",r.imp||"Medium"))+'</div>'
+    +fRow("Mitigation",'<textarea id="crMit" rows="3" style="width:100%">'+esc(r.mit||"")+'</textarea>')
+    +fRow("Owner",'<input id="crOwner" style="width:100%" value="'+attr(r.owner||"")+'">')
+    +'<div style="margin-top:6px;display:flex;gap:8px"><button class="primary" id="crSave">Add to register</button><button id="crCancel">Cancel</button></div>');
+  $("#crCancel").onclick=closeModal;
+  $("#crSave").onclick=async()=>{
+    const desc=$("#crDesc").value.trim(); if(!desc){ toast("Describe the risk.",true); return; }
+    const existing=S.risks.find(x=>x.fromChat===r.id);   // one register row per chat message
+    const nr=existing||{id:"rk"+Date.now(),status:"Open",fromChat:r.id};
+    Object.assign(nr,{desc,cat:$("#crCat").value.trim(),like:$("#crLike").value,imp:$("#crImp").value,
+      mit:$("#crMit").value.trim(),owner:$("#crOwner").value.trim()});
+    if(!existing) S.risks.push(nr);
+    logChange('Added risk "'+desc.slice(0,50)+'" (from Chat)');
+    save(); closeModal(); redraw();
+    try{ await crSetStatus(r,"added",nr.id); toast("Added to the risk register."); }
+    catch(e){ toast("Risk added, but its chat status didn't save: "+e.message,true); }
+  };
+}
+async function chatRiskSync(quiet){
+  if(!backendConfigured()){ if(!quiet) toast("No backend configured yet.",true); return; }
+  if(CR_BUSY) return; CR_BUSY=true;
+  const btn=$("#crSyncBtn"); if(btn){ btn.disabled=true; btn.textContent="⏳ Reading Chat…"; }
+  try{
+    let d={}, guard=0;
+    while(guard++<20){
+      CR_MSG="Reading the Chat room for risks…"; drawChatRisks();
+      const res=await fetch(API_BASE+"/api/chat-risks/sync",{method:"POST"});
+      d=await res.json().catch(()=>({}));
+      if(res.status===409&&d.busy){ await new Promise(ok=>setTimeout(ok,4000)); continue; }
+      if(!res.ok) throw new Error(d.error||("HTTP "+res.status));
+      break;
+    }
+    if(d.added){ lastPulledAt=null; await pullState(); }
+    CR_AT=Date.now(); CR_MSG="";
+    drawChatRisks();
+    const nNew=crAll().filter(r=>(r.status||"new")==="new").length;
+    $("#crMsg").innerHTML='✓ Checked '+(d.scanned||0)+' chat messages at '+new Date().toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit"})
+      +' — '+(d.added?'<b>'+d.added+' new risks</b> found. ':'no new risks. ')+'<b>'+nNew+' to review</b> · '+crAll().length+' from Chat in total.';
+    if(!quiet||d.added) toast(d.added?d.added+" new risks found in Google Chat.":"No new risks in Google Chat.");
+  }catch(e){
+    CR_MSG='<span style="color:#B80001"><b>Could not check risks:</b> '+esc(e.message)+'</span>'; drawChatRisks(); CR_MSG="";
+    if(!quiet) toast("Could not check risks: "+e.message,true);
+  }finally{
+    CR_BUSY=false; if(btn){ btn.disabled=false; btn.textContent="🔍 Check risks from Google Chat"; }
+  }
 }
 
 /* ---------- add a new area / room ---------- */
@@ -3907,6 +4032,7 @@ function showTab(id){ S.tab=id; save();
   if(id==="sched"){ drawGsStatus(); gsSync(false,true); }
   if(id==="task") gsSync(false,true);
   if(id==="cash"){ drawCash(); expCheckSheet(false); }
+  if(id==="risk"){ drawChatRisks(); if(Date.now()-CR_AT>10*60*1000) chatRiskSync(true); }
   if(id==="vendor"){ drawChatQuotes(); if(Date.now()-CQ_AT>10*60*1000) chatQuoteSync(true); }
   if(id==="photo"){ drawCpStatus(); if(Date.now()-CP_AT>10*60*1000) chatPhotoSync(true); } }
 
@@ -4020,6 +4146,8 @@ $("#cashSyncBtn").onclick=async()=>{ const b=$("#cashSyncBtn"); b.disabled=true;
   const r=await expCheckSheet(true); b.disabled=false; b.textContent="🔄 Refresh from expense sheet"; drawCash();
   toast(r&&r.error?"Couldn't read the expense sheet: "+r.error:"Cash flow updated from the expense sheet.",!!(r&&r.error)); };
 $("#cqFilter").onchange=drawChatQuotes;
+$("#crSyncBtn").onclick=()=>chatRiskSync(false);
+$("#crFilter").onchange=drawChatRisks;
 $("#saveSched").onclick=()=>{ save(); pushState();
   toast(backendConfigured()?"Schedule saved and pushed to the team.":"Schedule saved on this device.",!backendConfigured()); };
 $("#linkFileBtn").onclick=linkFileForAutosave;
