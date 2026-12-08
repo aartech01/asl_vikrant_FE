@@ -793,7 +793,7 @@ const VIEWONLY_KEEP=new Set(["boqFind","grpBy","tFilter","tStat","inlineChk","ma
   "pUpArea","cmpArea","bulkArea","bulkKind","gFilterPhase","gFilterOwner","gFilterStatus","tSrc","cqFilter","crFilter"]);
 const VIEWONLY_LOCK_BTNS=new Set(["mapUpload","addZone","delZone","addRow","newArea","resetBoq","addRate",
   "addAct","saveSched","addAppr","addRisk","addTaskTop","dlAdd","mSave","kSave",
-  "vAdd","qSave","qFilePick","crSave","dlESave","dlEDel","qESave","qEDel"]);
+  "vAdd","qSave","qFilePick","rfSave","dlESave","dlEDel","qESave","qEDel"]);
 function lockEditableInputs(){
   const admin=isAdmin();
   document.querySelectorAll("input,select,textarea").forEach(el=>{
@@ -2309,7 +2309,7 @@ function drawRisks(){
       +'<td class="small">'+esc(r.mit)+'</td>'
       +'<td><input data-ro="'+r.id+'" value="'+attr(r.owner)+'" style="width:95px"></td>'
       +'<td><select data-rs="'+r.id+'">'+["Open","Being managed","Closed"].map(x=>'<option'+(r.status===x?" selected":"")+'>'+x+'</option>').join("")+'</select></td>'
-      +'<td><button class="sm warn" data-rd="'+r.id+'">×</button></td></tr>';
+      +'<td style="white-space:nowrap"><button class="sm" data-re="'+r.id+'" title="Edit this risk">✏️ Edit</button> <button class="sm warn" data-rd="'+r.id+'" title="Delete">×</button></td></tr>';
   });
   $("#riskTable").innerHTML=h;
   const b=(s,f)=>document.querySelectorAll(s).forEach(i=>{i.onchange=e=>{
@@ -2317,6 +2317,7 @@ function drawRisks(){
     f(S.risks.find(x=>x.id===id),e.target); save(); redraw();};});
   b("[data-rl]",(r,t)=>r.like=t.value); b("[data-ri]",(r,t)=>r.imp=t.value);
   b("[data-ro]",(r,t)=>r.owner=t.value); b("[data-rs]",(r,t)=>r.status=t.value);
+  document.querySelectorAll("[data-re]").forEach(x=>{x.onclick=()=>editRisk(x.dataset.re);});
   document.querySelectorAll("[data-rd]").forEach(x=>{x.onclick=()=>{
     const gone=S.risks.find(y=>y.id===x.dataset.rd);
     S.risks=S.risks.filter(y=>y.id!==x.dataset.rd); save(); redraw();
@@ -2372,34 +2373,61 @@ async function crSetStatus(r,status,riskId){
   try{ localStorage.setItem(LSK,JSON.stringify(S)); }catch(e){}
   drawChatRisks();
 }
+/* One risk form for everything: editing a register row, adding a new risk, and adding a
+   risk found in Google Chat. opts: {title, note, saveLabel, onSave(values)}. */
+function openRiskForm(r,opts){
+  if(!isAdmin()){ toast("View only — click 🔒 above and enter the admin key to edit.",true); return; }
+  r=r||{}; opts=opts||{};
+  const sel=(id,v,list)=>'<select id="'+id+'" style="width:100%">'+list.map(x=>'<option'+(v===x?" selected":"")+'>'+x+'</option>').join("")+'</select>';
+  const LV=["Low","Medium","High"];
+  const cats=[...new Set(S.risks.map(x=>x.cat).filter(Boolean).concat(["Schedule","Cost","Safety","Safety / legal","Compliance","Quality","Labour","Material","Weather","Utilities","Finance","Technical","Operations","General"]))];
+  openModal('<div style="font-family:'+BRAND.fontTitle+';font-size:19px;color:#0C013D;text-transform:uppercase">'+esc(opts.title||"Edit risk")+'</div>'
+    +(opts.note||'<div style="height:10px"></div>')
+    +fRow("Risk",'<textarea id="rfDesc" rows="2" style="width:100%">'+esc(r.desc||"")+'</textarea>')
+    +'<div style="display:grid;grid-template-columns:1.3fr 1fr 1fr;gap:9px">'
+    +fRow("Category",'<input id="rfCat" list="rfCats" style="width:100%" value="'+attr(r.cat||"")+'"><datalist id="rfCats">'+cats.map(c=>'<option value="'+attr(c)+'">').join("")+'</datalist>')
+    +fRow("Likelihood",sel("rfLike",r.like||"Medium",LV))
+    +fRow("Impact",sel("rfImp",r.imp||"Medium",LV))+'</div>'
+    +fRow("Mitigation",'<textarea id="rfMit" rows="4" style="width:100%">'+esc(r.mit||"")+'</textarea>')
+    +'<div style="display:grid;grid-template-columns:1fr 1fr;gap:9px">'
+    +fRow("Owner",'<input id="rfOwner" style="width:100%" value="'+attr(r.owner||"")+'">')
+    +fRow("Status",sel("rfStatus",r.status||"Open",["Open","Being managed","Closed"]))+'</div>'
+    +'<div style="margin-top:6px;display:flex;gap:8px"><button class="primary" id="rfSave">'+esc(opts.saveLabel||"Save")+'</button><button id="rfCancel">Cancel</button></div>');
+  $("#rfCancel").onclick=closeModal;
+  $("#rfSave").onclick=()=>{
+    const v={desc:$("#rfDesc").value.trim(),cat:$("#rfCat").value.trim(),like:$("#rfLike").value,imp:$("#rfImp").value,
+      mit:$("#rfMit").value.trim(),owner:$("#rfOwner").value.trim(),status:$("#rfStatus").value};
+    if(!v.desc){ toast("Describe the risk.",true); return; }
+    opts.onSave(v);
+  };
+}
+function editRisk(id){
+  const r=S.risks.find(x=>x.id===id); if(!r) return;
+  const src=r.fromChat&&crAll().find(c=>c.id===r.fromChat);
+  openRiskForm(r,{title:"Edit risk",saveLabel:"Save changes",
+    note:src?'<div class="small" style="margin:4px 0 10px">💬 From Google Chat'+(src.sender?' — '+esc(src.sender):'')+(src.time?', '+esc(new Date(src.time).toLocaleDateString("en-GB")):'')+'</div>':'',
+    onSave:v=>{ Object.assign(r,v); logChange('Edited risk "'+v.desc.slice(0,50)+'"'); save(); closeModal(); redraw(); toast("Risk updated."); }});
+}
+function addRiskManual(){
+  openRiskForm({like:"Medium",imp:"Medium",status:"Open"},{title:"Add risk",saveLabel:"Add to register",
+    onSave:v=>{ S.risks.push(Object.assign({id:"rk"+Date.now()},v)); logChange('Added risk "'+v.desc.slice(0,50)+'"'); save(); closeModal(); redraw(); toast("Risk added."); }});
+}
 function openChatRiskAdd(r){
   if(!r) return;
-  if(!isAdmin()){ toast("View only — click 🔒 above and enter the admin key to edit.",true); return; }
-  const lvl=(id,v)=>'<select id="'+id+'" style="width:100%">'+["Low","Medium","High"].map(x=>'<option'+(v===x?" selected":"")+'>'+x+'</option>').join("")+'</select>';
-  openModal('<div style="font-family:'+BRAND.fontTitle+';font-size:19px;color:#0C013D;text-transform:uppercase">Add chat risk to register</div>'
-    +'<div class="small" style="margin:4px 0 10px">'+esc(r.sender||"")+(r.time?' · '+esc(new Date(r.time).toLocaleDateString("en-GB")):'')+'</div>'
-    +'<div class="small" style="background:#F6F6F6;border-radius:6px;padding:8px;margin-bottom:10px;white-space:pre-wrap;max-height:120px;overflow:auto">'+esc(r.text||"")+'</div>'
-    +fRow("Risk",'<input id="crDesc" style="width:100%" value="'+attr(r.desc||"")+'">')
-    +'<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:9px">'
-    +fRow("Category",'<input id="crCat" style="width:100%" value="'+attr(r.cat||"")+'">')
-    +fRow("Likelihood",lvl("crLike",r.like||"Medium"))
-    +fRow("Impact",lvl("crImp",r.imp||"Medium"))+'</div>'
-    +fRow("Mitigation",'<textarea id="crMit" rows="3" style="width:100%">'+esc(r.mit||"")+'</textarea>')
-    +fRow("Owner",'<input id="crOwner" style="width:100%" value="'+attr(r.owner||"")+'">')
-    +'<div style="margin-top:6px;display:flex;gap:8px"><button class="primary" id="crSave">Add to register</button><button id="crCancel">Cancel</button></div>');
-  $("#crCancel").onclick=closeModal;
-  $("#crSave").onclick=async()=>{
-    const desc=$("#crDesc").value.trim(); if(!desc){ toast("Describe the risk.",true); return; }
-    const existing=S.risks.find(x=>x.fromChat===r.id);   // one register row per chat message
-    const nr=existing||{id:"rk"+Date.now(),status:"Open",fromChat:r.id};
-    Object.assign(nr,{desc,cat:$("#crCat").value.trim(),like:$("#crLike").value,imp:$("#crImp").value,
-      mit:$("#crMit").value.trim(),owner:$("#crOwner").value.trim()});
-    if(!existing) S.risks.push(nr);
-    logChange('Added risk "'+desc.slice(0,50)+'" (from Chat)');
-    save(); closeModal(); redraw();
-    try{ await crSetStatus(r,"added",nr.id); toast("Added to the risk register."); }
-    catch(e){ toast("Risk added, but its chat status didn't save: "+e.message,true); }
-  };
+  openRiskForm({desc:r.desc,cat:r.cat,like:r.like,imp:r.imp,mit:r.mit,owner:r.owner,status:"Open"},{
+    title:"Add chat risk to register",saveLabel:"Add to register",
+    note:'<div class="small" style="margin:4px 0 6px">'+esc(r.sender||"")+(r.time?' · '+esc(new Date(r.time).toLocaleDateString("en-GB")):'')+'</div>'
+      +'<div class="small" style="background:#F6F6F6;border-radius:6px;padding:8px;margin-bottom:10px;white-space:pre-wrap;max-height:120px;overflow:auto">'+esc(r.text||"")+'</div>',
+    onSave:async v=>{
+      const existing=S.risks.find(x=>x.fromChat===r.id);   // one register row per chat message
+      const nr=existing||{id:"rk"+Date.now(),fromChat:r.id};
+      Object.assign(nr,v);
+      if(!existing) S.risks.push(nr);
+      logChange('Added risk "'+v.desc.slice(0,50)+'" (from Chat)');
+      save(); closeModal(); redraw();
+      try{ await crSetStatus(r,"added",nr.id); toast("Added to the risk register."); }
+      catch(e){ toast("Risk added, but its chat status didn't save: "+e.message,true); }
+    }});
 }
 async function chatRiskSync(quiet){
   if(!backendConfigured()){ if(!quiet) toast("No backend configured yet.",true); return; }
@@ -4153,8 +4181,7 @@ $("#saveSched").onclick=()=>{ save(); pushState();
 $("#linkFileBtn").onclick=linkFileForAutosave;
 $("#addAppr").onclick=()=>{ S.appr.push({id:"ap"+Date.now(),name:"New approval",auth:"",lead:"",
   status:"Not started",owner:"",target:"",note:""}); save(); redraw(); };
-$("#addRisk").onclick=()=>{ S.risks.push({id:"rk"+Date.now(),desc:"New risk",cat:"",like:"Medium",
-  imp:"Medium",mit:"",owner:"",status:"Open"}); save(); redraw(); };
+$("#addRisk").onclick=addRiskManual;
 $("#gFilterPhase").onchange=drawGantt;
 $("#gFilterOwner").onchange=drawGantt;
 $("#gFilterStatus").onchange=drawGantt;
